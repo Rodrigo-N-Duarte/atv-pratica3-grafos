@@ -1,22 +1,24 @@
 import readline from "readline";
 
 // Classe que servirá como vértice do grafo
-class PontoTuristico {
+class Disciplina {
     constructor(public id: string) { }
 }
 
-// Classe que servirá como aresta do grafo
-class Trilha {
+// Classe que servirá como aresta do grafo (conflito entre duas disciplinas com alunos em comum)
+class Conflito {
     constructor(
         public id: string,
-        public distancia: number,
-        public pontosTuristicos: PontoTuristico[],
+        public disciplinas: Disciplina[],
     ) { }
 }
 
 // Variáveis globais
-const pontosTuristicos: PontoTuristico[] = [];
-const trilhas: Trilha[] = [];
+const disciplinas: Disciplina[] = [];
+const conflitos: Conflito[] = [];
+
+// Resultado da última coloração: disciplina -> cor (1, 2, 3...). null = ainda não colorido / desatualizado
+let cores: Map<Disciplina, number> | null = null;
 
 // Métodos auxiliares para entrada de dados
 const rl = readline.createInterface({
@@ -37,15 +39,17 @@ async function main() {
 
     do {
         console.log("\n==============================");
-        console.log("       SISTEMA DE GRAFOS");
+        console.log("  ALOCAÇÃO DE HORÁRIOS (GRAFOS)");
         console.log("==============================");
-        console.log("1 - Cadastrar ponto turístico");
-        console.log("2 - Listar pontos turísticos");
-        console.log("3 - Cadastrar trilha");
-        console.log("4 - Listar trilhas");
+        console.log("1 - Cadastrar disciplina");
+        console.log("2 - Listar disciplinas");
+        console.log("3 - Cadastrar conflito");
+        console.log("4 - Listar conflitos");
         console.log("5 - Gerar lista de adjacência");
-        console.log("6 - Ver menores caminhos por Dijkstra");
-        console.log("7 - Gerar AGM por Kruskal");
+        console.log("6 - Colorir grafo (coloração sequencial gulosa)");
+        console.log("7 - Ver tabela de horários");
+        console.log("8 - Analisar resultado (vértices, arestas, verificação)");
+        console.log("9 - Carregar grafo de exemplo (para testes)");
         console.log("0 - Sair");
         console.log("==============================");
 
@@ -53,19 +57,19 @@ async function main() {
 
         switch (opcao) {
             case "1":
-                await cadastrarPontoTuristico();
+                await cadastrarDisciplina();
                 break;
 
             case "2":
-                await listarPontosTuristicos();
+                await listarDisciplinas();
                 break;
 
             case "3":
-                await cadastrarTrilha();
+                await cadastrarConflito();
                 break;
 
             case "4":
-                await listarTrilhas();
+                await listarConflitos();
                 break;
 
             case "5":
@@ -73,11 +77,19 @@ async function main() {
                 break;
 
             case "6":
-                await analisarDijkstra();
+                await colorirGrafo();
                 break;
 
             case "7":
-                await arvoreDeKruskal();
+                await mostrarTabelaHorarios();
+                break;
+
+            case "8":
+                await analisarResultado();
+                break;
+
+            case "9":
+                await carregarExemplo();
                 break;
 
             case "0":
@@ -91,317 +103,349 @@ async function main() {
     } while (opcao !== "0");
 }
 
-// Cadastra um novo ponto turístico (vértice)
-async function cadastrarPontoTuristico() {
-    console.log("\n=== CADASTRO DE PONTO TURÍSTICO ===");
+// Cadastra uma nova disciplina (vértice)
+async function cadastrarDisciplina() {
+    console.log("\n=== CADASTRO DE DISCIPLINA ===");
 
-    const id = (await pergunta("Digite o ID (nome) do ponto turístico: ")).trim();
+    const id = (await pergunta("Digite o ID (nome) da disciplina: ")).trim();
 
     if (id === "") {
         console.log("ERRO: O ID não pode ser vazio.");
         return;
     }
 
-    if (pontosTuristicos.some((p) => p.id === id)) {
-        console.log("ERRO: Já existe um ponto turístico com esse ID.");
+    if (disciplinas.some((d) => d.id === id)) {
+        console.log("ERRO: Já existe uma disciplina com esse ID.");
         return;
     }
 
-    pontosTuristicos.push(new PontoTuristico(id));
+    disciplinas.push(new Disciplina(id));
+    cores = null; // coloração anterior ficou desatualizada
 
-    console.log(`Ponto turístico "${id}" cadastrado com sucesso!`);
+    console.log(`Disciplina "${id}" cadastrada com sucesso!`);
 }
 
-// Lista os pontos turísticos cadastrados
-async function listarPontosTuristicos() {
-    console.log("\n=== PONTOS TURÍSTICOS CADASTRADOS ===");
+// Lista as disciplinas cadastradas
+async function listarDisciplinas() {
+    console.log("\n=== DISCIPLINAS CADASTRADAS ===");
 
-    if (pontosTuristicos.length === 0) {
-        console.log("Nenhum ponto turístico cadastrado.");
+    if (disciplinas.length === 0) {
+        console.log("Nenhuma disciplina cadastrada.");
         return;
     }
 
-    pontosTuristicos.forEach((ponto) => {
-        console.log(`- ${ponto.id}`);
+    disciplinas.forEach((disciplina) => {
+        console.log(`- ${disciplina.id}`);
     });
 }
 
-// Cadastra uma nova trilha (aresta) com validações dos pontos turísticos
-async function cadastrarTrilha() {
-    console.log("\n=== CADASTRO DE TRILHA ===");
+// Cadastra um novo conflito (aresta) com validações das disciplinas
+async function cadastrarConflito() {
+    console.log("\n=== CADASTRO DE CONFLITO ===");
 
-    const id = (await pergunta("Digite o ID (nome) da trilha: ")).trim();
+    const id = (await pergunta("Digite o ID (nome) do conflito: ")).trim();
 
     if (id === "") {
         console.log("ERRO: O ID não pode ser vazio.");
         return;
     }
 
-    if (trilhas.some((t) => t.id === id)) {
-        console.log("ERRO: Já existe uma trilha com esse ID.");
+    if (conflitos.some((c) => c.id === id)) {
+        console.log("ERRO: Já existe um conflito com esse ID.");
         return;
     }
 
-    const distancia = parseFloat(
-        (await pergunta("Digite a distância (peso) da trilha em metros: ")).replace(",", "."),
-    );
-
-    if (isNaN(distancia) || distancia <= 0) {
-        console.log("ERRO: A distância deve ser um número maior que zero.");
-        return;
-    }
-
-    const pontoIds = (
+    const disciplinaIds = (
         await pergunta(
-            "Digite o ID dos pontos turísticos que a trilha interliga, separados por vírgula (ex: ponto1,ponto2): ",
+            "Digite o ID das duas disciplinas em conflito, separados por vírgula (ex: disciplina1,disciplina2): ",
         )
     )
         .split(",")
-        .map((p) => p.trim())
-        .filter((p) => p !== "");
+        .map((d) => d.trim())
+        .filter((d) => d !== "");
 
-    const naoEncontrados = pontoIds.filter(
-        (pid) => !pontosTuristicos.some((p) => p.id === pid),
+    const naoEncontradas = disciplinaIds.filter(
+        (did) => !disciplinas.some((d) => d.id === did),
     );
-    if (naoEncontrados.length > 0) {
-        console.log(`ERRO: Pontos turísticos não encontrados: ${naoEncontrados.join(", ")}`);
+    if (naoEncontradas.length > 0) {
+        console.log(`ERRO: Disciplinas não encontradas: ${naoEncontradas.join(", ")}`);
         return;
     }
 
-    if (pontoIds.length !== 2) {
+    if (disciplinaIds.length !== 2) {
         console.log(
-            `ERRO: Toda trilha deve interligar exatamente dois pontos turísticos. Você informou ${pontoIds.length}.`,
+            `ERRO: Todo conflito deve envolver exatamente duas disciplinas. Você informou ${disciplinaIds.length}.`,
         );
         return;
     }
 
-    if (pontoIds[0] === pontoIds[1]) {
-        console.log("ERRO: Uma trilha não pode ligar um ponto turístico a ele mesmo.");
+    if (disciplinaIds[0] === disciplinaIds[1]) {
+        console.log("ERRO: Uma disciplina não pode ter conflito com ela mesma.");
         return;
     }
 
-    const pontosEncontrados = pontoIds.map(
-        (pid) => pontosTuristicos.find((p) => p.id === pid)!,
+    const [idA, idB] = disciplinaIds;
+    const jaExiste = conflitos.some((c) => {
+        const [a, b] = c.disciplinas;
+        return (a.id === idA && b.id === idB) || (a.id === idB && b.id === idA);
+    });
+    if (jaExiste) {
+        console.log("ERRO: Já existe um conflito entre essas duas disciplinas.");
+        return;
+    }
+
+    const disciplinasEncontradas = disciplinaIds.map(
+        (did) => disciplinas.find((d) => d.id === did)!,
     );
 
-    trilhas.push(new Trilha(id, distancia, pontosEncontrados));
+    conflitos.push(new Conflito(id, disciplinasEncontradas));
+    cores = null; // coloração anterior ficou desatualizada
 
-    console.log(`Trilha "${id}" cadastrada com sucesso!`);
+    console.log(`Conflito "${id}" cadastrado com sucesso!`);
 }
 
-// Lista as trilhas cadastradas
-async function listarTrilhas() {
-    console.log("\n=== TRILHAS CADASTRADAS ===");
+// Lista os conflitos cadastrados
+async function listarConflitos() {
+    console.log("\n=== CONFLITOS CADASTRADOS ===");
 
-    if (trilhas.length === 0) {
-        console.log("Nenhuma trilha cadastrada.");
+    if (conflitos.length === 0) {
+        console.log("Nenhum conflito cadastrado.");
         return;
     }
 
-    trilhas.forEach((trilha) => {
-        const pontos = trilha.pontosTuristicos.map((p) => p.id).join(", ");
-        console.log(`- ${trilha.id} (${trilha.distancia}m) - Pontos turísticos: ${pontos}`);
+    conflitos.forEach((conflito) => {
+        const nomes = conflito.disciplinas.map((d) => d.id).join(", ");
+        console.log(`- ${conflito.id} - Disciplinas: ${nomes}`);
     });
 }
 
-// Lista as trilhas e pontos por lista de adjacência
+// Monta a lista de adjacência: disciplina -> vizinhas
+function montarAdjacencia(): Map<Disciplina, Disciplina[]> {
+    const adjacencia = new Map<Disciplina, Disciplina[]>();
+
+    disciplinas.forEach((disciplina) => adjacencia.set(disciplina, []));
+
+    conflitos.forEach((conflito) => {
+        const [a, b] = conflito.disciplinas;
+
+        // Grafo não direcionado: registra a ligação nos dois sentidos
+        adjacencia.get(a)!.push(b);
+        adjacencia.get(b)!.push(a);
+    });
+
+    return adjacencia;
+}
+
+// Lista as disciplinas e conflitos por lista de adjacência
 async function listarAdjacencia() {
     console.log("\n=== LISTA DE ADJACÊNCIA ===");
 
-    if (pontosTuristicos.length === 0) {
-        console.log("Nenhum ponto turístico cadastrado.");
+    if (disciplinas.length === 0) {
+        console.log("Nenhuma disciplina cadastrada.");
         return;
     }
 
-    // Monta a lista de adjacência: ponto -> [{ vizinho, trilha, distancia }]
-    const adjacencia = new Map<
-        string,
-        { vizinho: string; trilha: string; distancia: number }[]
-    >();
+    const adjacencia = montarAdjacencia();
 
-    pontosTuristicos.forEach((ponto) => adjacencia.set(ponto.id, []));
-
-    trilhas.forEach((trilha) => {
-        const [a, b] = trilha.pontosTuristicos;
-
-        // Grafo não direcionado: registra a ligação nos dois sentidos
-        adjacencia.get(a.id)!.push({ vizinho: b.id, trilha: trilha.id, distancia: trilha.distancia });
-        adjacencia.get(b.id)!.push({ vizinho: a.id, trilha: trilha.id, distancia: trilha.distancia });
-    });
-
-    // Imprime a lista
-    adjacencia.forEach((ligacoes, pontoId) => {
-        if (ligacoes.length === 0) {
-            console.log(`${pontoId} -> (sem ligações)`);
+    adjacencia.forEach((vizinhas, disciplina) => {
+        if (vizinhas.length === 0) {
+            console.log(`${disciplina.id} -> (sem conflitos)`);
             return;
         }
 
-        const texto = ligacoes
-            .map((l) => `${l.vizinho} [${l.trilha}, ${l.distancia}m]`)
-            .join(" -> ");
-
-        console.log(`${pontoId} -> ${texto}`);
+        console.log(`${disciplina.id} -> ${vizinhas.map((v) => v.id).join(" -> ")}`);
     });
 }
 
-// Implementação de algoritmo de Dijkstra
-async function analisarDijkstra() {
-    console.log("\n=== MENORES CAMINHOS POR DIJKSTRA ===");
+// Implementação do algoritmo guloso de coloração sequencial
+async function colorirGrafo() {
+    console.log("\n=== COLORAÇÃO SEQUENCIAL GULOSA ===");
 
-    if (pontosTuristicos.length === 0) {
-        console.log("Nenhum ponto turístico cadastrado.");
+    if (disciplinas.length === 0) {
+        console.log("Nenhuma disciplina cadastrada.");
         return;
     }
 
-    const idInicial = (await pergunta(
-        "Digite o ID do ponto turístico inicial: "
-    )).trim();
+    console.log("Ordem de processamento dos vértices:");
+    console.log("1 - Ordem de cadastro");
+    console.log("2 - Grau decrescente (Welsh-Powell)");
+    const ordemEscolhida = (await pergunta("Escolha (padrão 1): ")).trim();
 
-    const inicial = pontosTuristicos.find(p => p.id === idInicial);
+    const adjacencia = montarAdjacencia();
 
-    if (!inicial) {
-        console.log("ERRO: Ponto turístico não encontrado.");
+    // Define a ordem em que os vértices serão coloridos
+    let ordem: Disciplina[] = [...disciplinas];
+
+    if (ordemEscolhida === "2") {
+        ordem.sort((a, b) => adjacencia.get(b)!.length - adjacencia.get(a)!.length);
+    }
+
+    const resultado = new Map<Disciplina, number>();
+
+    for (const atual of ordem) {
+        // Coleta as cores já usadas pelos vizinhos
+        const coresVizinhos = new Set<number>();
+
+        for (const vizinha of adjacencia.get(atual)!) {
+            const corVizinha = resultado.get(vizinha);
+            if (corVizinha !== undefined) {
+                coresVizinhos.add(corVizinha);
+            }
+        }
+
+        // Escolhe a menor cor ainda não usada pelos vizinhos
+        let cor = 1;
+        while (coresVizinhos.has(cor)) {
+            cor++;
+        }
+
+        resultado.set(atual, cor);
+    }
+
+    cores = resultado;
+
+    console.log(`\nOrdem utilizada: ${ordem.map((d) => d.id).join(", ")}`);
+    console.log("\nCor atribuída a cada disciplina:");
+
+    // Imprime na ordem de cadastro para facilitar a leitura
+    for (const disciplina of disciplinas) {
+        console.log(`${disciplina.id}: cor ${resultado.get(disciplina)}`);
+    }
+
+    console.log(`\nQuantidade total de cores utilizadas: ${contarCores(resultado)}`);
+}
+
+// Conta quantas cores distintas foram usadas
+function contarCores(mapa: Map<Disciplina, number>): number {
+    return new Set(mapa.values()).size;
+}
+
+// Associa cada cor a um horário e mostra as disciplinas de cada um
+async function mostrarTabelaHorarios() {
+    console.log("\n=== TABELA DE HORÁRIOS ===");
+
+    if (cores === null) {
+        console.log("ERRO: Execute primeiro a coloração do grafo (opção 6).");
         return;
     }
 
-    const distancias: number[] = pontosTuristicos.map(() => Infinity);
-    const visitados: boolean[] = pontosTuristicos.map(() => false);
-    const anteriores: number[] = pontosTuristicos.map(() => -1);
+    const total = contarCores(cores);
 
-    const indiceInicial = pontosTuristicos.indexOf(inicial);
-    distancias[indiceInicial] = 0;
+    for (let cor = 1; cor <= total; cor++) {
+        const doHorario = disciplinas
+            .filter((d) => cores!.get(d) === cor)
+            .map((d) => d.id);
 
-    for (let i = 0; i < pontosTuristicos.length; i++) {
-        let indiceAtual = -1;
-        let menorDistancia = Infinity;
-
-        // Encontra o ponto não visitado com menor distância
-        for (let j = 0; j < pontosTuristicos.length; j++) {
-            if (!visitados[j] && distancias[j] < menorDistancia) {
-                menorDistancia = distancias[j];
-                indiceAtual = j;
-            }
-        }
-
-        // Os pontos restantes são inalcançáveis
-        if (indiceAtual === -1) {
-            break;
-        }
-
-        visitados[indiceAtual] = true;
-        const atual = pontosTuristicos[indiceAtual];
-
-        // Analisa as trilhas conectadas ao ponto atual
-        for (const trilha of trilhas) {
-            const [a, b] = trilha.pontosTuristicos;
-            let vizinho: PontoTuristico | undefined;
-
-            if (a === atual) {
-                vizinho = b;
-            } else if (b === atual) {
-                vizinho = a;
-            }
-
-            if (!vizinho) {
-                continue;
-            }
-
-            const indiceVizinho = pontosTuristicos.indexOf(vizinho);
-
-            if (visitados[indiceVizinho]) {
-                continue;
-            }
-
-            const novaDistancia =
-                distancias[indiceAtual] + trilha.distancia;
-
-            if (novaDistancia < distancias[indiceVizinho]) {
-                distancias[indiceVizinho] = novaDistancia;
-                anteriores[indiceVizinho] = indiceAtual;
-            }
-        }
-    }
-
-    console.log(`\nMenores caminhos a partir de ${inicial.id}:`);
-
-    for (let i = 0; i < pontosTuristicos.length; i++) {
-        const destino = pontosTuristicos[i];
-
-        if (i === indiceInicial) {
-            console.log(`${destino.id}: custo 0 | Caminho: ${destino.id}`);
-            continue;
-        }
-
-        if (distancias[i] === Infinity) {
-            console.log(`${destino.id}: não existe caminho`);
-            continue;
-        }
-
-        const caminho: string[] = [];
-        let indice = i;
-
-        // Reconstrói o caminho voltando pelos pontos anteriores
-        while (indice !== -1) {
-            caminho.unshift(pontosTuristicos[indice].id);
-            indice = anteriores[indice];
-        }
-
-        console.log(`${destino.id}: custo ${distancias[i]}m | Caminho: ${caminho.join(" -> ")}`);
+        console.log(`Horário ${cor} (cor ${cor}): ${doHorario.join(", ")}`);
     }
 }
 
-// Implementação de arvore geradora minima por Kruskal
-async function arvoreDeKruskal() {
-    console.log("\n=== ARVORE GERADORA MINIMA POR KRUSKAL ===");
-
-    const trilhasOrdenadasPorMenorDistancia: Trilha[] = [...trilhas].sort((trilhaA, trilhaB) => {
-        return trilhaA.distancia - trilhaB.distancia
-    })
-
-    const agm: Trilha[] = []
-
-    for (const trilha of trilhasOrdenadasPorMenorDistancia) {
-        if (exiteCaminhoPossivel(trilha.pontosTuristicos[0], trilha.pontosTuristicos[1], agm) == false) {
-            agm.push(trilha)
-        }
-    }
-
-    console.log("\n=== RESULTADO DA AGM ===");
-
-    let distanciaTotal = 0;
-
-    for (const trilha of agm) {
-        const [a, b] = trilha.pontosTuristicos;
-
-        console.log(`${trilha.id}: ${a.id} - ${b.id} (${trilha.distancia}m)`);
-        distanciaTotal += trilha.distancia;
-    }
-
-    console.log(`Distância total (soma total dos pesos): ${distanciaTotal}m`);
+// Verifica se há conflitos na alocação: retorna as arestas cujas pontas têm a mesma cor
+function verificarConflitos(): Conflito[] {
+    return conflitos.filter((conflito) => {
+        const [a, b] = conflito.disciplinas;
+        return cores!.get(a) === cores!.get(b);
+    });
 }
 
-function exiteCaminhoPossivel(pontoOrigem: PontoTuristico, pontoDestino: PontoTuristico, agm: Trilha[]) {
-    const visitados: PontoTuristico[] = [pontoOrigem];
+// Mostra os dados exigidos na análise dos resultados
+async function analisarResultado() {
+    console.log("\n=== ANÁLISE DO RESULTADO ===");
 
-    for (let i = 0; i < visitados.length; i++) {
-        const atual = visitados[i];
-
-        if (atual === pontoDestino) {
-            return true;
-        }
-
-        for (const trilha of agm) {
-            const [a, b] = trilha.pontosTuristicos;
-
-            if (a === atual && !visitados.includes(b)) {
-                visitados.push(b);
-            } else if (b === atual && !visitados.includes(a)) {
-                visitados.push(a);
-            }
-        }
+    if (cores === null) {
+        console.log("ERRO: Execute primeiro a coloração do grafo (opção 6).");
+        return;
     }
 
-    return false;
+    const adjacencia = montarAdjacencia();
+    let grauMaximo = 0;
+    adjacencia.forEach((vizinhas) => {
+        grauMaximo = Math.max(grauMaximo, vizinhas.length);
+    });
+
+    const totalCores = contarCores(cores);
+
+    console.log(`Quantidade de vértices (disciplinas): ${disciplinas.length}`);
+    console.log(`Quantidade de arestas (conflitos): ${conflitos.length}`);
+
+    console.log("Coloração obtida:");
+    for (const disciplina of disciplinas) {
+        console.log(`  ${disciplina.id}: cor ${cores.get(disciplina)}`);
+    }
+
+    console.log(`Quantidade de horários utilizados: ${totalCores}`);
+
+    const violacoes = verificarConflitos();
+    if (violacoes.length === 0) {
+        console.log("Verificação de conflitos: OK - nenhuma disciplina conflitante no mesmo horário.");
+    } else {
+        console.log("Verificação de conflitos: FALHOU. Conflitos violados:");
+        violacoes.forEach((v) => {
+            console.log(`  ${v.id}: ${v.disciplinas.map((d) => d.id).join(" - ")}`);
+        });
+    }
+
+    console.log("\nBreve análise:");
+    console.log(`- Grau máximo do grafo (Δ): ${grauMaximo}. O guloso garante no máximo Δ+1 = ${grauMaximo + 1} cores.`);
+    console.log(`- Cores usadas: ${totalCores}.`);
+    console.log("- O algoritmo guloso não garante o número cromático mínimo: o resultado depende da ordem dos vértices.");
+}
+
+// Carrega grafos de exemplo (substitui os dados atuais) para facilitar os testes do relatório
+async function carregarExemplo() {
+    console.log("\n=== CARREGAR GRAFO DE EXEMPLO ===");
+    console.log("1 - Grafo 1: disciplinas de um curso (8 vértices)");
+    console.log("2 - Grafo 2: grafo coroa (8 vértices, guloso usa mais cores que o necessário)");
+
+    const escolha = (await pergunta("Escolha: ")).trim();
+
+    let nomes: string[];
+    let pares: [string, string][];
+
+    if (escolha === "1") {
+        nomes = ["Algoritmos", "Calculo", "Fisica", "BancoDeDados", "Redes", "SistemasOperacionais", "Estatistica", "EngSoftware"];
+        pares = [
+            ["Algoritmos", "Calculo"],
+            ["Algoritmos", "BancoDeDados"],
+            ["Algoritmos", "EngSoftware"],
+            ["Calculo", "Fisica"],
+            ["Calculo", "Estatistica"],
+            ["Fisica", "Estatistica"],
+            ["BancoDeDados", "EngSoftware"],
+            ["Redes", "SistemasOperacionais"],
+            ["Redes", "BancoDeDados"],
+            ["SistemasOperacionais", "Algoritmos"],
+        ];
+    } else if (escolha === "2") {
+        // Grafo coroa: ai conflita com bj para todo i != j. Número cromático = 2.
+        // Na ordem a1,b1,a2,b2,... o guloso usa 4 cores.
+        nomes = ["A1", "B1", "A2", "B2", "A3", "B3", "A4", "B4"];
+        pares = [];
+        for (let i = 1; i <= 4; i++) {
+            for (let j = 1; j <= 4; j++) {
+                if (i !== j) {
+                    pares.push([`A${i}`, `B${j}`]);
+                }
+            }
+        }
+    } else {
+        console.log("ERRO: Opção inválida.");
+        return;
+    }
+
+    disciplinas.length = 0;
+    conflitos.length = 0;
+    cores = null;
+
+    nomes.forEach((nome) => disciplinas.push(new Disciplina(nome)));
+
+    pares.forEach(([a, b], indice) => {
+        const da = disciplinas.find((d) => d.id === a)!;
+        const db = disciplinas.find((d) => d.id === b)!;
+        conflitos.push(new Conflito(`c${indice + 1}`, [da, db]));
+    });
+
+    console.log(`Grafo carregado: ${disciplinas.length} disciplinas e ${conflitos.length} conflitos.`);
 }
 
 main();
